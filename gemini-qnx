@@ -1,0 +1,52 @@
+#!/bin/sh
+
+# Auto-detect script directory if GEMINI_DIR is not explicitly provided
+if [ -z "$GEMINI_DIR" ]; then
+  PRG="$0"
+  while [ -h "$PRG" ]; do
+    LINK=$(readlink "$PRG" 2>/dev/null)
+    if [ -z "$LINK" ]; then
+      break
+    fi
+    case "$LINK" in
+      /*) PRG="$LINK" ;;
+      *)  PRG="$(dirname "$PRG")/$LINK" ;;
+    esac
+  done
+  GEMINI_DIR="$(cd "$(dirname "$PRG")" && pwd -P)"
+fi
+
+export GEMINI_DIR="${GEMINI_DIR:-/usr/lib/gemini-cli}"
+export GEMINI_CLI_PATH="${GEMINI_CLI_PATH:-$GEMINI_DIR/package/bundle/gemini.js}"
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "Error: Node.js is required but not found in PATH." >&2
+  exit 1
+fi
+
+NODE_VER=$(node -v 2>/dev/null)
+NODE_MAJOR="${NODE_VER#v}"
+NODE_MAJOR="${NODE_MAJOR%%.*}"
+if [ -z "$NODE_MAJOR" ] || [ "$NODE_MAJOR" -lt 20 ] 2>/dev/null; then
+  echo "Error: Node.js >= 20.0.0 is required (found ${NODE_VER:-unknown})." >&2
+  exit 1
+fi
+
+# QNX VM memory reporting can cause V8 to crash during automatic relaunch.
+export GEMINI_CLI_NO_RELAUNCH=1
+
+# Use real child processes instead of unavailable native PTYs.
+export GEMINI_PTY_INFO=child_process
+
+# Direct upstream to use encrypted file-based token storage (~/.gemini/)
+export GEMINI_FORCE_FILE_STORAGE="${GEMINI_FORCE_FILE_STORAGE:-true}"
+
+# Prefer IPv4 on VMs with broken IPv6 routing; keep other Node.js options.
+export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--dns-result-order=ipv4first"
+
+while true; do
+  node "$GEMINI_DIR/launcher.js" "$@"
+  exit_code=$?
+  # Gemini CLI uses exit code 199 to request a restart after login, etc.
+  [ "$exit_code" -eq 199 ] || exit "$exit_code"
+done
